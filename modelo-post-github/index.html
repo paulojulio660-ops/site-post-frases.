@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Modelo de post</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Segoe UI", Arial, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #111112; color: #f5f5f5; }
+    main { width: min(100% - 32px, 960px); margin: 42px auto; }
+    h1 { font-size: clamp(22px, 4vw, 30px); letter-spacing: -.04em; margin: 0 0 22px; }
+    .layout { display: grid; grid-template-columns: 1fr 1.18fr; gap: 24px; align-items: start; }
+    form, .preview { background: #1a1a1c; border: 1px solid #303034; border-radius: 18px; padding: 20px; }
+    .field { display: grid; gap: 7px; margin-bottom: 16px; }
+    label { font-weight: 600; font-size: 14px; }
+    textarea, input { width: 100%; font: inherit; color: inherit; }
+    textarea, input:not([type=file]) {
+      background: #121214; border: 1px solid #39393d; border-radius: 9px; padding: 10px 12px;
+    }
+    textarea { min-height: 147px; resize: vertical; }
+    .emoji-picker summary { width: fit-content; cursor: pointer; color: #d8d8dd; font-size: 13px; }
+    .emoji-picker { margin-top: 3px; }
+    .emoji-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .emoji-list button {
+      width: 37px; min-height: 36px; padding: 4px;
+      border: 1px solid #39393d; border-radius: 8px; background: #121214; color: inherit; font-size: 18px;
+    }
+    input[type=file] { font-size: 13px; }
+    .badge-toggle { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+    .badge-toggle input { width: 16px; height: 16px; margin: 0; accent-color: #4c9fff; }
+    button {
+      width: 100%; padding: 12px 16px; border: 0; border-radius: 10px; cursor: pointer;
+      background: #f5f5f5; color: #121212; font: inherit; font-weight: 700;
+    }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    fieldset { margin: 0 0 16px; min-width: 0; padding: 0; border: 0; }
+    legend { padding: 0; margin-bottom: 7px; font-weight: 600; font-size: 14px; }
+    .colors { display: flex; flex-wrap: wrap; gap: 7px; }
+    .colors button, .custom-color {
+      display: inline-flex; align-items: center; gap: 7px; width: auto; min-height: 38px;
+      padding: 7px 9px; background: #121214; color: inherit; border: 1px solid #39393d;
+      border-radius: 8px; font-size: 13px; font-weight: 600;
+    }
+    .colors button[aria-pressed="true"] { border-color: #bfd4ff; }
+    .swatch { width: 14px; height: 14px; flex: none; border: 1px solid #777; border-radius: 50%; }
+    .custom-color { cursor: pointer; }
+    .custom-color input { width: 22px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+    :focus-visible { outline: 2px solid #bfd4ff; outline-offset: 2px; }
+    .status { margin: 10px 0 0; color: #e8b4a5; font-size: 13px; }
+    .status:empty { display: none; }
+    figure { margin: 0; }
+    canvas { display: block; width: 100%; height: auto; border: 1px solid #38383b; border-radius: 8px; }
+    figcaption { color: #bfbfc5; font-size: 12px; margin-top: 10px; }
+    @media (max-width: 670px) {
+      main { margin-block: 24px; }
+      .layout { grid-template-columns: 1fr; gap: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Modelo de post</h1>
+    <div class="layout">
+      <form id="editor">
+        <div class="field">
+          <label for="quote">Texto do post</label>
+          <textarea id="quote" placeholder="Escreva sua frase aqui."></textarea>
+          <details class="emoji-picker">
+            <summary>Adicionar emoji</summary>
+            <div class="emoji-list">
+              <button type="button" data-emoji="😀" aria-label="Rosto sorridente">😀</button>
+              <button type="button" data-emoji="😂" aria-label="Rosto rindo">😂</button>
+              <button type="button" data-emoji="❤️" aria-label="Coração vermelho">❤️</button>
+              <button type="button" data-emoji="🙏" aria-label="Mãos em oração">🙏</button>
+              <button type="button" data-emoji="🙌" aria-label="Mãos levantadas">🙌</button>
+              <button type="button" data-emoji="✝️" aria-label="Cruz">✝️</button>
+              <button type="button" data-emoji="📖" aria-label="Livro aberto">📖</button>
+              <button type="button" data-emoji="🤍" aria-label="Coração branco">🤍</button>
+              <button type="button" data-emoji="🔥" aria-label="Fogo">🔥</button>
+              <button type="button" data-emoji="⚡" aria-label="Raio">⚡</button>
+              <button type="button" data-emoji="✨" aria-label="Brilhos">✨</button>
+              <button type="button" data-emoji="✅" aria-label="Marca de confirmação">✅</button>
+              <button type="button" data-emoji="💡" aria-label="Lâmpada">💡</button>
+              <button type="button" data-emoji="👏" aria-label="Palmas">👏</button>
+              <button type="button" data-emoji="👇" aria-label="Dedo apontando para baixo">👇</button>
+            </div>
+          </details>
+        </div>
+        <div class="field">
+          <label for="display-name">Nome</label>
+          <input id="display-name" value="Seu nome" maxlength="70">
+        </div>
+        <label class="badge-toggle" for="verified">
+          <input id="verified" type="checkbox" checked>
+          Mostrar selo de verificado
+        </label>
+        <div class="field">
+          <label for="handle">Perfil</label>
+          <input id="handle" value="@seuperfil" maxlength="40">
+        </div>
+        <div class="field">
+          <label for="avatar">Trocar foto</label>
+          <input id="avatar" type="file" accept="image/*">
+        </div>
+        <fieldset>
+          <legend>Cor do fundo</legend>
+          <div class="colors">
+            <button type="button" data-background="#000000" aria-pressed="true"><span class="swatch" style="background:#000000"></span>Preto</button>
+            <button type="button" data-background="#ffffff" aria-pressed="false"><span class="swatch" style="background:#ffffff"></span>Branco</button>
+            <button type="button" data-background="#ffd83d" aria-pressed="false"><span class="swatch" style="background:#ffd83d"></span>Amarelo</button>
+            <label class="custom-color" for="background">Outra cor <input id="background" type="color" value="#000000"></label>
+          </div>
+        </fieldset>
+        <button id="download" type="button" disabled>Baixar PNG</button>
+        <p id="status" class="status" role="status"></p>
+      </form>
+      <figure class="preview">
+        <canvas id="post" width="1080" height="1350" aria-label="Prévia da arte do post"></canvas>
+        <figcaption>Prévia · 1080 × 1350 px</figcaption>
+      </figure>
+    </div>
+  </main>
+  <script>
+    const editor = document.querySelector('#editor');
+    const quote = document.querySelector('#quote');
+    const author = document.querySelector('#display-name');
+    const verified = document.querySelector('#verified');
+    const handle = document.querySelector('#handle');
+    const avatarFile = document.querySelector('#avatar');
+    const background = document.querySelector('#background');
+    const presets = [...document.querySelectorAll('[data-background]')];
+    const emojiButtons = document.querySelectorAll('[data-emoji]');
+    const download = document.querySelector('#download');
+    const status = document.querySelector('#status');
+    const canvas = document.querySelector('#post');
+    const ctx = canvas.getContext('2d');
+    const width = canvas.width;
+    const height = canvas.height;
+    const font = '"Segoe UI", Arial, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+    const left = 108;
+    const availableWidth = width - 2 * left;
+    const avatarSize = 128;
+    const quoteGap = 37;
+    const lineHeight = 1.31;
+    const graphemes = new Intl.Segmenter('pt-BR', { granularity: 'grapheme' });
+    let avatar = null;
+    let rect = [177, 63, 128, 128];
+    let avatarError = '';
+    let pendingAvatar = false;
+
+    function useFont(size, weight = 400) {
+      ctx.font = weight + ' ' + size + 'px ' + font;
+    }
+
+    function wrapText(text) {
+      return text.split('\n').flatMap(paragraph => {
+        const words = paragraph.trim().split(/\s+/);
+        const lines = [];
+        let line = '';
+        for (const word of words) {
+          const candidate = line ? line + ' ' + word : word;
+          if (ctx.measureText(candidate).width <= availableWidth) {
+            line = candidate;
+            continue;
+          }
+          if (line) lines.push(line);
+          line = '';
+          for (const { segment } of graphemes.segment(word)) {
+            if (line && ctx.measureText(line + segment).width > availableWidth) {
+              lines.push(line);
+              line = '';
+            }
+            line += segment;
+          }
+        }
+        lines.push(line);
+        return lines;
+      });
+    }
+
+    function fitQuote(text) {
+      const maxTextHeight = 930;
+      let size = 65;
+      let lines = [];
+      while (size >= 22) {
+        useFont(size);
+        lines = text ? wrapText(text) : [];
+        if (lines.length * size * lineHeight <= maxTextHeight) return { size, lines, fits: true };
+        size -= 1;
+      }
+      return { size: 22, lines, fits: false };
+    }
+
+    function paintAvatar(x, y) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x + avatarSize / 2, y + avatarSize / 2, avatarSize / 2, 0, 2 * Math.PI);
+      ctx.clip();
+      ctx.fillStyle = '#303034';
+      ctx.fillRect(x, y, avatarSize, avatarSize);
+      if (avatar) {
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(avatar, ...rect, x, y, avatarSize, avatarSize);
+      }
+      ctx.restore();
+    }
+
+    function paintIdentity(value, x, y, size, weight, color, reservedWidth = 0) {
+      const maxWidth = width - left - x - reservedWidth;
+      useFont(size, weight);
+      while (size > 17 && ctx.measureText(value).width > maxWidth) useFont(--size, weight);
+      ctx.fillStyle = color;
+      ctx.fillText(value, x, y, maxWidth);
+      return Math.min(ctx.measureText(value).width, maxWidth);
+    }
+
+    function paintVerifiedBadge(x, y) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.beginPath();
+      for (let point = 0; point < 16; point++) {
+        const angle = point * Math.PI / 8 - Math.PI / 2;
+        const radius = point % 2 === 0 ? 17 : 14;
+        const px = Math.cos(angle) * radius;
+        const py = Math.sin(angle) * radius;
+        if (point === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#1478d4';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-6, 0);
+      ctx.lineTo(-2, 4);
+      ctx.lineTo(6, -5);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function palette(hex) {
+      const channels = [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16) / 255);
+      const [red, green, blue] = channels.map(value =>
+        value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      );
+      const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      const ink = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000' : '#fff';
+      const secondary = luminance > 0.55 ? '#434347' : luminance < 0.06 ? '#b9b9bf' : ink;
+      return { ink, secondary };
+    }
+
+    function draw(preview = true) {
+      const text = quote.value.replace(/\r\n?/g, '\n').trim();
+      const sample = !text && preview;
+      const display = sample ? quote.placeholder : text;
+      const layout = fitQuote(display);
+      const step = layout.size * lineHeight;
+      const quoteHeight = display ? quoteGap + layout.lines.length * step : 0;
+      const top = Math.max(100, Math.round((height - avatarSize - quoteHeight) / 2 - 55));
+
+      const colors = palette(background.value);
+      ctx.fillStyle = background.value;
+      ctx.fillRect(0, 0, width, height);
+      paintAvatar(left, top);
+      ctx.textBaseline = 'middle';
+      const nameX = left + avatarSize + 28;
+      const name = author.value.trim();
+      const showBadge = verified.checked && name.length > 0;
+      const nameWidth = paintIdentity(name, nameX, top + 44, 37, 700, colors.ink, showBadge ? 45 : 0);
+      if (showBadge) paintVerifiedBadge(nameX + nameWidth + 26, top + 44);
+      paintIdentity(handle.value.trim(), nameX, top + 89, 29, 400, colors.secondary);
+      useFont(layout.size);
+      ctx.fillStyle = sample ? colors.secondary : colors.ink;
+      ctx.textBaseline = 'top';
+      const quoteTop = top + avatarSize + quoteGap;
+      layout.lines.forEach((line, index) => {
+        const y = quoteTop + index * step;
+        if (y + step < height - 38) ctx.fillText(line, left, y);
+      });
+      download.disabled = pendingAvatar || !layout.fits;
+      status.textContent = !layout.fits ? 'O texto ficou longo para uma imagem. Encurte para exportar.' : avatarError;
+    }
+
+    function loadPhoto(source, original = false) {
+      const photo = new Image();
+      pendingAvatar = true;
+      draw();
+      photo.onload = () => {
+        avatar = photo;
+        if (!original) {
+          const side = Math.min(photo.naturalWidth, photo.naturalHeight);
+          rect = [(photo.naturalWidth - side) / 2, (photo.naturalHeight - side) / 2, side, side];
+          URL.revokeObjectURL(source);
+        }
+        pendingAvatar = false;
+        avatarError = '';
+        draw();
+      };
+      photo.onerror = () => {
+        if (!original) URL.revokeObjectURL(source);
+        pendingAvatar = false;
+        avatarError = 'Escolha uma foto em um formato de imagem compatível.';
+        draw();
+      };
+      photo.src = source;
+    }
+
+    editor.addEventListener('submit', event => event.preventDefault());
+    for (const input of [quote, author, handle]) input.addEventListener('input', () => draw());
+    for (const button of emojiButtons) {
+      button.addEventListener('click', () => {
+        quote.setRangeText(button.dataset.emoji, quote.selectionStart, quote.selectionEnd, 'end');
+        quote.focus();
+        draw();
+      });
+    }
+    verified.addEventListener('change', () => draw());
+    function updateBackground() {
+      for (const preset of presets) {
+        preset.setAttribute('aria-pressed', String(preset.dataset.background === background.value));
+      }
+      draw();
+    }
+    background.addEventListener('input', updateBackground);
+    background.addEventListener('change', updateBackground);
+    for (const preset of presets) {
+      preset.addEventListener('click', () => {
+        background.value = preset.dataset.background;
+        updateBackground();
+      });
+    }
+    avatarFile.addEventListener('change', () => {
+      const chosen = avatarFile.files[0];
+      if (chosen) loadPhoto(URL.createObjectURL(chosen));
+    });
+    download.addEventListener('click', () => {
+      draw(false);
+      canvas.toBlob(blob => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'post-instagram.png';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }, 'image/png');
+      draw();
+    });
+
+    draw();
+  </script>
+</body>
+</html>
