@@ -40,6 +40,11 @@
     .fields select, .fields input[type="text"] { margin-top: .3rem; }
     .muted { color: #cbd0c1; font-size: .88rem; }
     #script-meta { margin: 0 0 .55rem; }
+    #audio-options { margin-top: .85rem; }
+    #audio-options select { margin-top: .3rem; }
+    #audio-device, #audio-file { margin-top: .6rem; }
+    #mic-level { width: 100%; height: .65rem; }
+    #audio-status { margin: .3rem 0; }
     #take-list { display: grid; gap: .35rem; padding: 0; list-style: none; }
     #take-list li { display: flex; flex-wrap: wrap; gap: .4rem; }
     #take-list button[aria-pressed="true"] { border-color: #e1af78; }
@@ -109,6 +114,26 @@
             <select id="delay"><option value="0">Sem contagem</option><option value="3" selected>3 segundos</option><option value="5">5 segundos</option></select>
           </label>
         </div>
+        <div id="audio-options">
+          <label for="audio-source">Áudio da gravação</label>
+          <select id="audio-source">
+            <option value="mic">Microfone do celular ou lapela</option>
+            <option value="system">Som do sistema ou de uma aba</option>
+            <option value="file">Áudio de um arquivo de vídeo ou áudio</option>
+            <option value="silent">Sem áudio</option>
+          </select>
+          <div id="audio-device">
+            <label for="microphone">Microfone</label>
+            <select id="microphone"><option value="">Padrão do aparelho</option></select>
+            <meter id="mic-level" min="0" max="1" value="0" aria-label="Nível do microfone" hidden></meter>
+            <button id="test-mic" type="button" hidden>Testar microfone</button>
+          </div>
+          <div id="audio-file" hidden>
+            <label for="audio-asset">Escolher arquivo com som</label>
+            <input id="audio-asset" type="file" accept="video/*,audio/*">
+          </div>
+          <p id="audio-status" class="muted" role="status">Conecte a lapela antes de ligar a câmera.</p>
+        </div>
         <div class="setting">
           <label for="speed">Velocidade da leitura</label><output id="speed-value" for="speed">35 px/s</output>
           <input id="speed" type="range" min="10" max="120" value="35">
@@ -172,6 +197,12 @@
     const format = element('format');
     const progress = element('progress');
     const voicePace = element('voice-pace');
+    const audioSource = element('audio-source');
+    const audioStatus = element('audio-status');
+    const microphone = element('microphone');
+    const micLevel = element('mic-level');
+    const testMic = element('test-mic');
+    const inputAsset = element('audio-asset');
     const countdownOverlay = element('countdown-overlay');
     const scriptTitle = element('script-title');
     const scriptLibrary = element('scripts');
@@ -183,6 +214,9 @@
     let recorder;
     let countdown;
     let audioMeter;
+    let meterFrame;
+    let recordingAudio;
+    let choosingAudio = false;
     let formatFrame;
     let formatCapture;
     let clock;
@@ -466,36 +500,180 @@
     }
 
     function stopMeter() {
+      cancelAnimationFrame(meterFrame);
       if (audioMeter) void audioMeter.context.close().catch(() => {});
       audioMeter = undefined;
+      micLevel.value = 0;
+      micLevel.hidden = true;
     }
 
-    voicePace.addEventListener('change', async () => {
+    async function startMeter() {
       stopMeter();
-      if (!voicePace.checked || !stream) return;
+      if (!stream?.getAudioTracks().length || !window.AudioContext) return;
       const context = new AudioContext();
       try {
         const analyser = context.createAnalyser();
         analyser.fftSize = 1024;
         context.createMediaStreamSource(stream).connect(analyser);
-        audioMeter = { context, analyser, samples: new Float32Array(analyser.fftSize), lastSound: -Infinity };
+        const meter = { context, analyser, samples: new Float32Array(analyser.fftSize), lastSound: -Infinity };
+        audioMeter = meter;
         await context.resume();
-        status.textContent = 'Leitura por voz ativada. O texto pausa quando você para de falar.';
+        if (audioMeter !== meter) return;
+        micLevel.hidden = false;
+        function measure(now) {
+          if (audioMeter !== meter) return;
+          analyser.getFloatTimeDomainData(meter.samples);
+          let energy = 0;
+          for (const sample of meter.samples) energy += sample * sample;
+          const rms = Math.sqrt(energy / meter.samples.length);
+          if (rms > 0.018) meter.lastSound = now;
+          micLevel.value = Math.min(1, rms * 5);
+          meterFrame = requestAnimationFrame(measure);
+        }
+        meterFrame = requestAnimationFrame(measure);
       } catch {
-        stopMeter();
-        voicePace.checked = false;
-        status.textContent = 'Não consegui medir o som do microfone. A rolagem continua em velocidade fixa.';
+        if (audioMeter?.context === context) stopMeter();
+        testMic.hidden = false;
       }
-    });
+    }
+
+    testMic.addEventListener('click', startMeter);
+    voicePace.addEventListener('change', () => { if (voicePace.checked && !audioMeter) void startMeter(); });
 
     function isSpeaking(now) {
-      if (!audioMeter) return true;
-      const { analyser, samples } = audioMeter;
-      analyser.getFloatTimeDomainData(samples);
-      let energy = 0;
-      for (const sample of samples) energy += sample * sample;
-      if (Math.sqrt(energy / samples.length) > 0.018) audioMeter.lastSound = now;
-      return now - audioMeter.lastSound < 280;
+      return !audioMeter || audioMeter.context.state !== 'running' || now - audioMeter.lastSound < 280;
+    }
+
+    const micConstraints = () => microphone.value ? { deviceId: { exact: microphone.value } } : true;
+
+    async function listMicrophones() {
+      try {
+        const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device =>
+          device.kind === 'audioinput' && device.deviceId && !['default', 'communications'].includes(device.deviceId));
+        const selected = microphone.value;
+        microphone.replaceChildren(new Option('Padrão do aparelho', ''));
+        devices.forEach((device, index) => microphone.add(new Option(device.label || `Microfone ${index + 1}`, device.deviceId)));
+        if (selected && !devices.some(device => device.deviceId === selected)) microphone.add(new Option('Microfone selecionado (indisponível)', selected));
+        microphone.value = selected;
+      } catch {}
+    }
+
+    function showMicrophone(track) {
+      testMic.hidden = !window.AudioContext;
+      voicePace.disabled = !window.AudioContext;
+      audioStatus.textContent = `Microfone ativo: ${track.label || 'padrão do aparelho'}. Fale perto da lapela e veja o nível.`;
+      track.addEventListener('ended', () => {
+        if (!stream?.getAudioTracks().includes(track)) return;
+        stopMeter();
+        voicePace.disabled = true;
+        audioStatus.textContent = 'O microfone foi desconectado. Reconecte a lapela e ligue a câmera de novo.';
+      }, { once: true });
+      void listMicrophones();
+      void startMeter();
+    }
+
+    function clearMicrophone() {
+      stopMeter();
+      for (const track of stream?.getAudioTracks() || []) {
+        stream.removeTrack(track);
+        track.stop();
+      }
+      testMic.hidden = true;
+      voicePace.disabled = true;
+      voicePace.checked = false;
+    }
+
+    async function changeMicrophone() {
+      if (!stream || choosingAudio) return;
+      choosingAudio = true;
+      microphone.disabled = audioSource.disabled = recordButton.disabled = cameraButton.disabled = true;
+      const cameraStream = stream;
+      clearMicrophone();
+      try {
+        const input = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
+        if (stream !== cameraStream) return input.getTracks().forEach(track => track.stop());
+        const [track] = input.getAudioTracks();
+        stream.addTrack(track);
+        showMicrophone(track);
+      } catch {
+        audioStatus.textContent = 'O microfone escolhido não abriu. Reconecte a lapela ou selecione Padrão do aparelho.';
+      } finally {
+        choosingAudio = false;
+        microphone.disabled = audioSource.disabled = cameraButton.disabled = false;
+        recordButton.disabled = !stream;
+      }
+    }
+
+    microphone.addEventListener('change', changeMicrophone);
+    navigator.mediaDevices?.addEventListener('devicechange', listMicrophones);
+    audioSource.querySelector('[value="system"]').disabled = !navigator.mediaDevices?.getDisplayMedia;
+    audioSource.addEventListener('change', () => {
+      const source = audioSource.value;
+      element('audio-device').hidden = source !== 'mic';
+      element('audio-file').hidden = source !== 'file';
+      if (source === 'mic') {
+        audioStatus.textContent = 'Conecte a lapela antes de ligar a câmera.';
+        if (stream) void changeMicrophone();
+        return;
+      }
+      clearMicrophone();
+      audioStatus.textContent = {
+        system: 'Ao gravar, escolha uma aba ou tela e marque a opção de compartilhar áudio.',
+        file: 'O áudio vai tocar no vídeo gravado a partir do começo do arquivo.',
+        silent: 'O vídeo será gravado sem som.',
+      }[source];
+    });
+
+    async function prepareRecordingAudio() {
+      if (audioSource.value === 'silent') return { tracks: [] };
+      if (audioSource.value === 'mic') {
+        const tracks = stream.getAudioTracks().filter(track => track.readyState === 'live');
+        if (!tracks.length) throw new Error('O microfone está indisponível. Reconecte a lapela e teste o nível antes de gravar.');
+        return { tracks };
+      }
+      if (audioSource.value === 'system') {
+        let shared;
+        try {
+          shared = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, systemAudio: 'include' });
+        } catch {
+          throw new Error('O compartilhamento foi cancelado ou não está disponível neste navegador.');
+        }
+        const close = () => shared.getTracks().forEach(track => track.stop());
+        const tracks = shared.getAudioTracks();
+        if (tracks.length) return { tracks, close };
+        close();
+        throw new Error('A aba ou tela escolhida não forneceu áudio. Marque Compartilhar áudio ao escolher a fonte.');
+      }
+
+      const file = inputAsset.files[0];
+      if (!file) throw new Error('Escolha um arquivo de vídeo ou áudio antes de gravar.');
+      const url = URL.createObjectURL(file);
+      const player = new Audio(url);
+      const context = new AudioContext();
+      const destination = context.createMediaStreamDestination();
+      const close = () => {
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+        destination.stream.getTracks().forEach(track => track.stop());
+        void context.close().catch(() => {});
+        URL.revokeObjectURL(url);
+      };
+      try {
+        context.createMediaElementSource(player).connect(destination);
+        await Promise.all([context.resume(), player.play()]);
+        player.pause();
+        player.currentTime = 0;
+        return { tracks: destination.stream.getAudioTracks(), play: () => player.play(), pause: () => player.pause(), close };
+      } catch {
+        close();
+        throw new Error('O navegador não conseguiu ler o áudio desse arquivo. Tente outro MP4 ou um arquivo de áudio.');
+      }
+    }
+
+    function releaseRecordingAudio() {
+      recordingAudio?.close?.();
+      recordingAudio = undefined;
     }
 
     function paintCover(context, source, width, height) {
@@ -517,11 +695,14 @@
 
     function streamForRecording() {
       const source = blurOption.checked ? blurredCamera : camera;
+      const audioTracks = recordingAudio.tracks;
       const [width, height] = frameFormats[format.value];
       const sourceWidth = source.videoWidth || source.width;
       const sourceHeight = source.videoHeight || source.height;
       if (!sourceWidth || !sourceHeight) throw new Error('Câmera ainda não está pronta');
-      if (source === camera && Math.abs(sourceWidth / sourceHeight - width / height) < 0.001) return stream;
+      if (source === camera && Math.abs(sourceWidth / sourceHeight - width / height) < 0.001) {
+        return new MediaStream([...stream.getVideoTracks(), ...audioTracks]);
+      }
 
       const frame = document.createElement('canvas');
       frame.width = width;
@@ -539,7 +720,7 @@
       formatCapture = frame.captureStream(30);
       const [videoTrack] = formatCapture.getVideoTracks();
       if (!videoTrack) throw new Error('Formato indisponível');
-      return new MediaStream([videoTrack, ...stream.getAudioTracks()]);
+      return new MediaStream([videoTrack, ...audioTracks]);
     }
 
     function selectTake(index) {
@@ -591,8 +772,10 @@
       cameraButton.textContent = 'Ligar câmera e microfone';
       recordButton.disabled = true;
       if (recorder && recorder.state !== 'inactive') recorder.stop();
+      else releaseRecordingAudio();
       cancelCountdown();
       stopMeter();
+      testMic.hidden = true;
       voicePace.checked = false;
       voicePace.disabled = true;
       stopBlur();
@@ -611,12 +794,14 @@
         return;
       }
       cameraButton.disabled = true;
+      audioSource.disabled = microphone.disabled = true;
       status.textContent = 'Aguardando acesso à câmera e ao microfone…';
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true,
+          video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: { ideal: 'user' } },
+          audio: audioSource.value === 'mic' ? micConstraints() : false,
         });
-        stream.getTracks().forEach(track => track.addEventListener('ended', () => {
+        stream.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
           turnOffCamera();
           status.textContent = 'A câmera ou o microfone foi desconectado.';
         }, { once: true }));
@@ -625,19 +810,21 @@
         cameraButton.textContent = 'Desligar câmera e microfone';
         recordButton.disabled = false;
         blurOption.disabled = false;
-        voicePace.disabled = !window.AudioContext;
-        status.textContent = 'Câmera e microfone ligados.';
+        const [micTrack] = stream.getAudioTracks();
+        if (micTrack) showMicrophone(micTrack);
+        status.textContent = micTrack ? 'Câmera e microfone ligados.' : 'Câmera ligada.';
       } catch (error) {
         status.textContent = error.name === 'NotAllowedError'
           ? 'Permita o uso da câmera e do microfone nas configurações do navegador.'
           : 'Confira se a câmera e o microfone estão conectados e disponíveis.';
       } finally {
-        cameraButton.disabled = false;
+        cameraButton.disabled = audioSource.disabled = microphone.disabled = false;
       }
     });
 
     function lockRecordingControls(locked) {
       cameraButton.disabled = format.disabled = element('delay').disabled = locked;
+      audioSource.disabled = microphone.disabled = inputAsset.disabled = locked;
       recordButton.disabled = blurOption.disabled = locked || !stream;
       stopButton.disabled = !locked;
     }
@@ -651,8 +838,24 @@
       lockRecordingControls(false);
     }
 
-    recordButton.addEventListener('click', () => {
+    recordButton.addEventListener('click', async () => {
       if (!stream || recorder || countdown) return;
+      const cameraStream = stream;
+      lockRecordingControls(true);
+      stopButton.disabled = true;
+      try {
+        const audio = await prepareRecordingAudio();
+        if (stream !== cameraStream) {
+          audio.close?.();
+          lockRecordingControls(false);
+          return;
+        }
+        recordingAudio = audio;
+      } catch (error) {
+        lockRecordingControls(false);
+        status.textContent = error.message;
+        return;
+      }
       const delay = Number(element('delay').value);
       if (!delay) return startRecording();
       lockRecordingControls(true);
@@ -670,16 +873,21 @@
     });
 
     function startRecording() {
-      if (!stream || recorder) return;
+      if (!stream || recorder || !recordingAudio) return;
       const chunks = [];
       let failed = false;
       let recordingStream;
       blurInterrupted = false;
       try {
+        if (recordingAudio.tracks.some(track => track.readyState !== 'live')) {
+          throw new Error('A fonte de áudio foi desconectada antes de gravar.');
+        }
         recordingStream = streamForRecording();
-      } catch {
+      } catch (error) {
         stopFormatCapture();
-        status.textContent = 'A câmera ainda não está pronta ou o navegador não conseguiu gravar nesse formato.';
+        releaseRecordingAudio();
+        lockRecordingControls(false);
+        status.textContent = error.message;
         return;
       }
       const candidates = ['video/mp4;codecs=avc1.42001f,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm', ''];
@@ -695,10 +903,23 @@
       }
       if (!recorder) {
         stopFormatCapture();
+        releaseRecordingAudio();
+        lockRecordingControls(false);
         status.textContent = 'O navegador não conseguiu começar a gravação. Tente no Chrome ou Edge.';
         return;
       }
       const current = recorder;
+      const activeAudio = recordingAudio;
+      const stopOnAudioLoss = () => {
+        if (recorder !== current || current.state === 'inactive') return;
+        current.stop();
+        audioStatus.textContent = 'A gravação parou porque a fonte de áudio foi desconectada.';
+      };
+      activeAudio.tracks.forEach(track => track.addEventListener('ended', stopOnAudioLoss, { once: true }));
+      const playAudio = () => activeAudio.play?.().catch(() => {
+        if (recorder === current && current.state !== 'inactive') current.stop();
+        audioStatus.textContent = 'O navegador não retomou o áudio do arquivo. Tente outro arquivo ou fonte.';
+      });
       let pausedAt;
       let pausedFor = 0;
       let resumeReading = false;
@@ -707,6 +928,7 @@
           pausedAt = performance.now();
           resumeReading = animation !== undefined;
           pauseReading();
+          activeAudio.pause?.();
           current.pause();
           pauseRecordButton.textContent = 'Retomar gravação';
           status.textContent = 'Gravação pausada.';
@@ -714,6 +936,7 @@
           pausedFor += performance.now() - pausedAt;
           pausedAt = undefined;
           current.resume();
+          playAudio();
           if (resumeReading) startReading();
           pauseRecordButton.textContent = 'Pausar gravação';
           status.textContent = 'Gravando.';
@@ -731,7 +954,9 @@
         pauseRecordButton.disabled = true;
         pauseRecordButton.textContent = 'Pausar gravação';
         pauseRecordButton.onclick = null;
+        activeAudio.tracks.forEach(track => track.removeEventListener('ended', stopOnAudioLoss));
         stopFormatCapture();
+        releaseRecordingAudio();
         recorder = undefined;
         if (failed || !chunks.length) {
           status.textContent = 'A gravação falhou. Confira a câmera e tente novamente.';
@@ -746,6 +971,7 @@
           : `Gravação pronta para baixar em ${extension.toUpperCase()}.`;
       }, { once: true });
       lockRecordingControls(true);
+      playAudio();
       pauseRecordButton.disabled = false;
       timer.textContent = '00:00';
       timer.hidden = false;
@@ -765,6 +991,7 @@
     stopButton.addEventListener('click', () => {
       if (countdown) {
         cancelCountdown();
+        releaseRecordingAudio();
         status.textContent = 'Contagem cancelada.';
         return;
       }
@@ -773,6 +1000,7 @@
       recorder.stop();
     });
     window.addEventListener('pagehide', () => {
+      releaseRecordingAudio();
       stopFormatCapture();
       stopBlur();
       stopMeter();

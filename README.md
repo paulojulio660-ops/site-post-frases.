@@ -6,6 +6,12 @@ Teleprompter de navegador para ler um roteiro enquanto grava a câmera e o micro
 
 Abra o `index.html` no Chrome ou Edge, ou use o endereço publicado pelo GitHub Pages no computador ou celular. Permita o uso da câmera e do microfone, cole o roteiro e escolha o formato de gravação. Baixe suas tomadas antes de fechar a aba.
 
+## Lapela e outras fontes de áudio
+
+Conecte a lapela antes de ligar a câmera. Em **Áudio da gravação**, selecione **Microfone do celular ou lapela**. Se a lapela aparecer na lista, selecione-a pelo nome. Quando o celular encaminhar a lapela pelo próprio sistema, use **Padrão do aparelho**. Fale perto da lapela e confira o medidor antes de gravar.
+
+Você também pode usar o áudio de um arquivo de vídeo ou de áudio, gravar sem som ou selecionar o som de uma aba ou do sistema quando o navegador oferecer compartilhamento com áudio. O som importado começa junto com a gravação. A imagem gravada vem da câmera.
+
 O texto do roteiro aparece apenas na prévia. O navegador processa e grava o vídeo no dispositivo. Ao ligar o desfoque, a página baixa a biblioteca e o modelo do MediaPipe. O efeito é aplicado no navegador.
 
 ## Editar e publicar
