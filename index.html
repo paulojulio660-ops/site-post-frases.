@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teleprompter</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.45 'Segoe UI', system-ui, sans-serif; color: #ece9df; background: #161916; accent-color: #e1af78; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main { max-width: 1440px; margin: auto; padding: clamp(1rem, 3vw, 3rem); }
+    h1 { margin: 0 0 1.25rem; font: 500 clamp(2.3rem, 5vw, 3.6rem)/1 Georgia, serif; letter-spacing: -.055em; }
+    .layout { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(280px, 1fr); gap: 1.25rem; align-items: start; }
+    .stage { position: relative; isolation: isolate; aspect-ratio: 16/9; overflow: hidden; border-radius: 1rem; border: 1px solid #43493f; background: #222820; }
+    .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .mirrored { transform: scaleX(-1); }
+    .stage[data-format="portrait"] { aspect-ratio: 9/16; max-width: min(100%, 44vh); margin-inline: auto; }
+    .stage[data-format="square"] { aspect-ratio: 1; max-width: min(100%, 70vh); margin-inline: auto; }
+    .stage:fullscreen { width: 100%; height: 100%; max-width: none; }
+    .stage:fullscreen { --frame-ratio: 1.777778; }
+    .stage:fullscreen[data-format="portrait"] { --frame-ratio: .5625; }
+    .stage:fullscreen[data-format="square"] { --frame-ratio: 1; }
+    .stage:fullscreen video, .stage:fullscreen canvas { inset: 0; margin: auto; width: min(100vw, 100vh * var(--frame-ratio)); height: min(100vh, 100vw / var(--frame-ratio)); }
+    #cue { position: absolute; inset: var(--eyeline, 10%) var(--margin, 7%) 8%; max-height: 48%; overflow: auto; scrollbar-width: none; text-align: center; color: #fff; text-shadow: 0 1px 6px #000, 0 2px 16px #000; }
+    #cue:has(#lines:not(:empty)) { background: linear-gradient(180deg, #0009, #0004 75%, transparent); }
+    #lines { margin: 0; padding: .3em .3em 1.3em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font, 38px); font-weight: 650; line-height: 1.29; }
+    #timer { position: absolute; bottom: 1rem; left: 1rem; padding: .25rem .6rem; border-radius: .4rem; background: #161916e8; font-variant-numeric: tabular-nums; }
+    #timer::before { content: '●'; color: #ff8178; margin-right: .4em; }
+    #countdown-overlay { position: absolute; right: 1rem; top: 1rem; padding: .12em .4em; background: #161916e8; border-radius: .5rem; font-size: 2rem; font-weight: 700; }
+    #placeholder { position: absolute; bottom: 1rem; right: 1rem; margin: 0; color: #cbd0c1; }
+    .controls { display: flex; flex-wrap: wrap; gap: .55rem; margin: .9rem 0 0; }
+    .panel { padding: 1rem; border: 1px solid #43493f; border-radius: 1rem; background: #222820; }
+    .panel label { font-weight: 600; }
+    textarea, select, input[type="text"] { display: block; width: 100%; padding: .55rem .65rem; color: inherit; background: #171b16; border: 1px solid #586051; border-radius: .55rem; font: inherit; }
+    textarea { min-height: 12rem; padding: .8rem; margin: .45rem 0 .5rem; resize: vertical; }
+    details { margin-top: 1rem; border-top: 1px solid #43493f; padding-top: .75rem; }
+    summary { cursor: pointer; font-weight: 650; }
+    .fields { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit,minmax(125px,1fr)); margin-top: .6rem; }
+    .fields select, .fields input[type="text"] { margin-top: .3rem; }
+    .muted { color: #cbd0c1; font-size: .88rem; }
+    #script-meta { margin: 0 0 .55rem; }
+    #take-list { display: grid; gap: .35rem; padding: 0; list-style: none; }
+    #take-list li { display: flex; flex-wrap: wrap; gap: .4rem; }
+    #take-list button[aria-pressed="true"] { border-color: #e1af78; }
+    .setting { display: grid; grid-template-columns: 1fr auto; gap: .3rem .5rem; margin: .75rem 0; }
+    .setting input { grid-column: 1 / -1; width: 100%; margin: 0; }
+    .checks { display: grid; gap: .55rem; margin-top: 1rem; }
+    .checks label { display: flex; align-items: center; gap: .5rem; font-weight: 400; }
+    .checks input { margin: 0; }
+    button, .download { padding: .58rem .82rem; border: 1px solid #576052; border-radius: .55rem; background: #293028; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
+    #record, .download { background: #e1af78; border-color: #e1af78; color: #231b13; }
+    button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 2px solid #ffc28a; outline-offset: 3px; }
+    #status { min-height: 1.45em; color: #cbd0c1; margin: .75rem 0; }
+    #result { margin-top: 1.25rem; max-width: 42rem; }
+    #result h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
+    #result video { display: block; width: 100%; max-height: 55vh; background: #000; border-radius: .6rem; }
+    .download { display: inline-block; margin-top: .6rem; }
+    @media (max-width: 850px) { .layout { grid-template-columns: minmax(0, 1fr); } #lines { font-size: min(var(--font, 38px), 9vw); } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Teleprompter</h1>
+    <div class="layout">
+      <div>
+        <div class="stage" id="stage" data-format="landscape" tabindex="-1">
+          <video id="camera" autoplay muted playsinline aria-label="Prévia da câmera"></video>
+          <canvas id="blurred-camera" aria-label="Prévia da câmera com fundo desfocado" hidden></canvas>
+          <p id="placeholder">Câmera desligada</p>
+          <div id="cue" tabindex="0" aria-label="Roteiro na tela"><p id="lines"></p></div>
+          <span id="timer" hidden>00:00</span>
+          <span id="countdown-overlay" hidden></span>
+        </div>
+        <div class="controls">
+          <button type="button" id="camera-button">Ligar câmera e microfone</button>
+          <button type="button" id="record" disabled>Gravar vídeo</button>
+          <button type="button" id="pause-recording" disabled>Pausar gravação</button>
+          <button type="button" id="stop" disabled>Encerrar gravação</button>
+          <button type="button" id="fullscreen">Tela cheia</button>
+        </div>
+        <p id="status" role="status">O roteiro aparece na prévia. O vídeo salva sua imagem e seu áudio.</p>
+      </div>
+      <section class="panel" aria-label="Controles do roteiro">
+        <label for="script">Seu roteiro</label>
+        <textarea id="script" placeholder="Cole ou escreva o que você vai dizer..." spellcheck="true"></textarea>
+        <p class="muted" id="script-meta">0 palavras</p>
+        <details>
+          <summary>Meus roteiros</summary>
+          <div class="fields">
+            <label>Título <input id="script-title" type="text" placeholder="Nome do roteiro" maxlength="100"></label>
+            <label>Roteiros salvos <select id="scripts"><option value="">Escolher roteiro</option></select></label>
+          </div>
+          <div class="controls">
+            <button type="button" id="save-script">Salvar na biblioteca</button>
+            <button type="button" id="load-script" disabled>Abrir roteiro</button>
+            <button type="button" id="import-script">Importar TXT</button>
+            <button type="button" id="export-script">Baixar TXT</button>
+          </div>
+          <input id="script-file" type="file" accept=".txt,text/plain" hidden>
+          <p class="muted" id="library-status" role="status"></p>
+        </details>
+        <div class="fields">
+          <label>Formato do vídeo
+            <select id="format"><option value="landscape">Horizontal 16:9</option><option value="portrait">Vertical 9:16</option><option value="square">Quadrado 1:1</option></select>
+          </label>
+          <label>Contagem regressiva
+            <select id="delay"><option value="0">Sem contagem</option><option value="3" selected>3 segundos</option><option value="5">5 segundos</option></select>
+          </label>
+        </div>
+        <div class="setting">
+          <label for="speed">Velocidade da leitura</label><output id="speed-value" for="speed">35 px/s</output>
+          <input id="speed" type="range" min="10" max="120" value="35">
+        </div>
+        <div class="setting">
+          <label for="font">Tamanho da letra</label><output id="font-value" for="font">38 px</output>
+          <input id="font" type="range" min="20" max="64" value="38">
+        </div>
+        <div class="checks">
+          <label><input id="scroll-on-record" type="checkbox" checked> Rolar o texto ao começar a gravar</label>
+          <label><input id="blur" type="checkbox" disabled> Desfocar o fundo</label>
+        </div>
+        <details>
+          <summary>Ajustes de leitura</summary>
+          <div class="setting"><label for="eyeline">Posição do texto</label><input id="eyeline" type="range" min="0" max="48" value="10"></div>
+          <div class="setting"><label for="margin">Margens do roteiro</label><input id="margin" type="range" min="0" max="28" value="7"></div>
+          <div class="checks">
+            <label><input id="mirror" type="checkbox"> Espelhar a prévia da câmera</label>
+            <label><input id="mirror-script" type="checkbox"> Espelhar o texto</label>
+            <label><input id="voice-pace" type="checkbox" disabled> Rolar enquanto eu estiver falando</label>
+            <label><input id="continue-position" type="checkbox"> Começar do ponto atual ao gravar</label>
+          </div>
+          <p class="muted">Espaço pausa ou retoma o texto. Setas movem a leitura. Home volta ao início. F abre a tela cheia. R inicia ou encerra a gravação.</p>
+        </details>
+        <div class="controls">
+          <button type="button" id="scroll" disabled>Rolar texto</button>
+          <button type="button" id="rewind" disabled>Voltar ao início</button>
+        </div>
+        <div class="setting"><label for="progress">Posição na leitura</label><output id="progress-value" for="progress">0%</output><input id="progress" type="range" min="0" max="100" value="0" disabled></div>
+      </section>
+    </div>
+    <section id="result" hidden>
+      <h2>Tomadas desta sessão</h2>
+      <ul id="take-list"></ul>
+      <video id="playback" controls playsinline></video>
+      <a id="download" class="download">Baixar vídeo</a>
+    </section>
+  </main>
+  <script>
+    const element = id => document.getElementById(id);
+    const camera = element('camera');
+    const blurredCamera = element('blurred-camera');
+    const blurOption = element('blur');
+    const cameraButton = element('camera-button');
+    const recordButton = element('record');
+    const stopButton = element('stop');
+    const pauseRecordButton = element('pause-recording');
+    const status = element('status');
+    const timer = element('timer');
+    const cue = element('cue');
+    const lines = element('lines');
+    const script = element('script');
+    const speed = element('speed');
+    const font = element('font');
+    const scrollButton = element('scroll');
+    const rewind = element('rewind');
+    const result = element('result');
+    const playback = element('playback');
+    const download = element('download');
+    const stage = element('stage');
+    const format = element('format');
+    const progress = element('progress');
+    const voicePace = element('voice-pace');
+    const countdownOverlay = element('countdown-overlay');
+    const scriptTitle = element('script-title');
+    const scriptLibrary = element('scripts');
+    const libraryStatus = element('library-status');
+    const takes = [];
+    const frameFormats = { landscape: [1280, 720], portrait: [720, 1280], square: [720, 720] };
+    const storageKey = 'teleprompter-paulo-v2';
+    let stream;
+    let recorder;
+    let countdown;
+    let audioMeter;
+    let formatFrame;
+    let formatCapture;
+    let clock;
+    let animation;
+    let lastFrame;
+    let position;
+    let segmenterPromise;
+    let blurFrame;
+    let blurInterrupted = false;
+    let saved = { draft: '', title: '', library: [] };
+    try {
+      const data = JSON.parse(localStorage.getItem(storageKey));
+      if (data && Array.isArray(data.library)) saved = data;
+    } catch {}
+
+    const scrollLimit = () => Math.max(0, cue.scrollHeight - cue.clientHeight);
+
+    function updateProgress() {
+      const end = scrollLimit();
+      const percent = end ? Math.round(cue.scrollTop / end * 100) : 0;
+      progress.value = percent;
+      progress.disabled = !end;
+      element('progress-value').textContent = `${percent}%`;
+    }
+
+    function updateScriptMeta() {
+      const words = lines.textContent.split(/\s+/).filter(Boolean).length;
+      const seconds = Math.ceil(scrollLimit() / Number(speed.value));
+      element('script-meta').textContent = words ? `${words} palavras · ${Math.floor(seconds / 60)} min ${seconds % 60} s de rolagem` : '0 palavras';
+      updateProgress();
+    }
+
+    function saveDraft() {
+      saved.draft = script.value;
+      saved.title = scriptTitle.value;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(saved));
+        return true;
+      } catch {
+        libraryStatus.textContent = 'O navegador bloqueou o salvamento. Use Baixar TXT para guardar o roteiro.';
+        return false;
+      }
+    }
+
+    function renderScript() {
+      pauseReading();
+      lines.textContent = script.value.trim();
+      cue.scrollTop = 0;
+      scrollButton.disabled = rewind.disabled = !lines.textContent;
+      updateScriptMeta();
+    }
+
+    function applyScript(title, text) {
+      scriptTitle.value = title;
+      script.value = text;
+      renderScript();
+      saveDraft();
+    }
+
+    function updateLibrary() {
+      scriptLibrary.replaceChildren(new Option('Escolher roteiro', ''));
+      for (const entry of saved.library) scriptLibrary.add(new Option(entry.title, entry.title));
+      element('load-script').disabled = !scriptLibrary.value;
+    }
+
+    scriptTitle.addEventListener('input', saveDraft);
+    scriptLibrary.addEventListener('change', () => { element('load-script').disabled = !scriptLibrary.value; });
+    element('save-script').addEventListener('click', () => {
+      const title = scriptTitle.value.trim();
+      if (!title || !script.value.trim()) {
+        libraryStatus.textContent = 'Preencha o título e o texto para salvar.';
+        return;
+      }
+      saved.library = [...saved.library.filter(entry => entry.title !== title), { title, text: script.value }];
+      updateLibrary();
+      scriptLibrary.value = title;
+      element('load-script').disabled = false;
+      if (saveDraft()) libraryStatus.textContent = 'Roteiro salvo neste navegador.';
+    });
+    element('load-script').addEventListener('click', () => {
+      const entry = saved.library.find(item => item.title === scriptLibrary.value);
+      if (entry) applyScript(entry.title, entry.text);
+    });
+    const scriptFile = element('script-file');
+    element('import-script').addEventListener('click', () => scriptFile.click());
+    scriptFile.addEventListener('change', async () => {
+      const file = scriptFile.files[0];
+      if (!file) return;
+      try {
+        applyScript(file.name.replace(/\.txt$/i, ''), await file.text());
+      } catch {
+        libraryStatus.textContent = 'Não consegui ler esse arquivo TXT.';
+      } finally {
+        scriptFile.value = '';
+      }
+    });
+    element('export-script').addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([script.value], { type: 'text/plain;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${scriptTitle.value.trim() || 'roteiro'}.txt`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    function pauseReading() {
+      cancelAnimationFrame(animation);
+      animation = undefined;
+      scrollButton.textContent = 'Rolar texto';
+    }
+
+    function scrollFrame(now) {
+      const elapsed = Math.min((now - lastFrame) / 1000, 0.1);
+      const end = scrollLimit();
+      if (!voicePace.checked || isSpeaking(now)) position = Math.min(end, position + elapsed * Number(speed.value));
+      cue.scrollTop = position;
+      lastFrame = now;
+      if (position >= end) return pauseReading();
+      animation = requestAnimationFrame(scrollFrame);
+    }
+
+    function startReading() {
+      if (animation !== undefined || !lines.textContent || cue.scrollTop >= scrollLimit()) return;
+      position = cue.scrollTop;
+      lastFrame = performance.now();
+      scrollButton.textContent = 'Pausar texto';
+      animation = requestAnimationFrame(scrollFrame);
+    }
+
+    scrollButton.addEventListener('click', () => animation === undefined ? startReading() : pauseReading());
+    rewind.addEventListener('click', () => {
+      pauseReading();
+      cue.scrollTop = 0;
+    });
+    script.addEventListener('input', () => {
+      renderScript();
+      saveDraft();
+    });
+    speed.addEventListener('input', () => { element('speed-value').textContent = `${speed.value} px/s`; updateScriptMeta(); });
+    font.addEventListener('input', () => {
+      element('font-value').textContent = `${font.value} px`;
+      lines.style.setProperty('--font', `${font.value}px`);
+      updateScriptMeta();
+    });
+    cue.addEventListener('scroll', updateProgress, { passive: true });
+    cue.addEventListener('wheel', () => { if (animation !== undefined) pauseReading(); }, { passive: true });
+    progress.addEventListener('input', () => { cue.scrollTop = scrollLimit() * Number(progress.value) / 100; position = cue.scrollTop; });
+    for (const [id, css] of [['eyeline', '--eyeline'], ['margin', '--margin']]) {
+      element(id).addEventListener('input', event => { cue.style.setProperty(css, `${event.target.value}%`); updateScriptMeta(); });
+    }
+    element('mirror-script').addEventListener('change', event => lines.classList.toggle('mirrored', event.target.checked));
+    format.addEventListener('change', () => { stage.dataset.format = format.value; updateScriptMeta(); });
+    new ResizeObserver(updateScriptMeta).observe(cue);
+    async function fullscreen() {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else {
+          await stage.requestFullscreen();
+          stage.focus();
+        }
+      } catch {
+        status.textContent = 'O navegador não conseguiu abrir a tela cheia.';
+      }
+    }
+    element('fullscreen').addEventListener('click', fullscreen);
+    document.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('input,textarea,select,button,a,summary,[contenteditable]')) return;
+      const key = event.key.toLowerCase();
+      if (![' ', 'arrowup', 'arrowdown', 'home', 'f', 'r'].includes(key)) return;
+      event.preventDefault();
+      if (key === ' ') scrollButton.click();
+      if (key === 'home') rewind.click();
+      if (key === 'f') fullscreen();
+      if (key === 'r' && !event.repeat) (recorder || countdown ? stopButton : recordButton).click();
+      if (key === 'arrowup' || key === 'arrowdown') {
+        cue.scrollTop += (key === 'arrowup' ? -1 : 1) * Number(font.value) * 1.29;
+        position = cue.scrollTop;
+      }
+    });
+    script.value = saved.draft || '';
+    scriptTitle.value = saved.title || '';
+    updateLibrary();
+    renderScript();
+    element('mirror').addEventListener('change', event => {
+      camera.classList.toggle('mirrored', event.target.checked);
+      blurredCamera.classList.toggle('mirrored', event.target.checked);
+    });
+
+    async function loadSegmenter() {
+      const packageUrl = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+      const { FilesetResolver, ImageSegmenter } = await import(`${packageUrl}/vision_bundle.mjs`);
+      const fileset = await FilesetResolver.forVisionTasks(`${packageUrl}/wasm`);
+      return ImageSegmenter.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite',
+        },
+        runningMode: 'VIDEO',
+        outputCategoryMask: false,
+        outputConfidenceMasks: true,
+      });
+    }
+
+    function stopBlur() {
+      cancelAnimationFrame(blurFrame);
+      blurFrame = undefined;
+      blurredCamera.hidden = true;
+    }
+
+    function startBlur(segmenter) {
+      const output = blurredCamera.getContext('2d', { alpha: false });
+      const foreground = document.createElement('canvas');
+      const foregroundContext = foreground.getContext('2d');
+      const mask = document.createElement('canvas');
+      const maskContext = mask.getContext('2d');
+      let alpha;
+      let lastVideoTime = -1;
+
+      function renderFrame(now) {
+        if (!stream || !blurOption.checked) return;
+        try {
+          if (camera.readyState >= 2 && camera.currentTime !== lastVideoTime) {
+            lastVideoTime = camera.currentTime;
+            const width = Math.min(camera.videoWidth, 1280);
+            const height = Math.round(camera.videoHeight * width / camera.videoWidth);
+            if (foreground.width !== width || foreground.height !== height) {
+              foreground.width = width;
+              foreground.height = height;
+              blurredCamera.width = width;
+              blurredCamera.height = height;
+            }
+            segmenter.segmentForVideo(camera, now, result => {
+              // The landscape model can publish a single foreground confidence mask.
+              const masks = result.confidenceMasks;
+              const person = masks?.length === 1 ? masks[0] : masks?.[1];
+              if (!person) throw new Error('Máscara da pessoa indisponível');
+              if (!alpha || mask.width !== person.width || mask.height !== person.height) {
+                mask.width = person.width;
+                mask.height = person.height;
+                alpha = maskContext.createImageData(mask.width, mask.height);
+              }
+              const confidence = person.getAsFloat32Array();
+              for (let i = 0; i < confidence.length; i++) {
+                alpha.data[i * 4 + 3] = (confidence[i] - 0.35) * 510;
+              }
+              maskContext.putImageData(alpha, 0, 0);
+
+              foregroundContext.clearRect(0, 0, width, height);
+              foregroundContext.drawImage(camera, 0, 0, width, height);
+              foregroundContext.globalCompositeOperation = 'destination-in';
+              foregroundContext.drawImage(mask, 0, 0, width, height);
+              foregroundContext.globalCompositeOperation = 'source-over';
+
+              const bleed = 28;
+              output.filter = 'blur(14px)';
+              output.drawImage(camera, -bleed, -bleed, width + bleed * 2, height + bleed * 2);
+              output.filter = 'none';
+              output.drawImage(foreground, 0, 0);
+            });
+            if (blurredCamera.hidden) {
+              blurredCamera.hidden = false;
+              blurOption.disabled = recordButton.disabled = false;
+              status.textContent = 'Fundo desfocado. O efeito também aparece no vídeo gravado.';
+            }
+          }
+          blurFrame = requestAnimationFrame(renderFrame);
+        } catch {
+          blurInterrupted = Boolean(recorder && recorder.state !== 'inactive');
+          if (blurInterrupted) recorder.stop();
+          disableBlur('Não foi possível aplicar o desfoque. Tente novamente no Chrome ou Edge.');
+        }
+      }
+      blurFrame = requestAnimationFrame(renderFrame);
+    }
+
+    function disableBlur(message) {
+      stopBlur();
+      blurOption.checked = false;
+      blurOption.disabled = !stream || Boolean(recorder);
+      recordButton.disabled = !stream || Boolean(recorder);
+      status.textContent = message;
+    }
+
+    function stopMeter() {
+      if (audioMeter) void audioMeter.context.close().catch(() => {});
+      audioMeter = undefined;
+    }
+
+    voicePace.addEventListener('change', async () => {
+      stopMeter();
+      if (!voicePace.checked || !stream) return;
+      const context = new AudioContext();
+      try {
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 1024;
+        context.createMediaStreamSource(stream).connect(analyser);
+        audioMeter = { context, analyser, samples: new Float32Array(analyser.fftSize), lastSound: -Infinity };
+        await context.resume();
+        status.textContent = 'Leitura por voz ativada. O texto pausa quando você para de falar.';
+      } catch {
+        stopMeter();
+        voicePace.checked = false;
+        status.textContent = 'Não consegui medir o som do microfone. A rolagem continua em velocidade fixa.';
+      }
+    });
+
+    function isSpeaking(now) {
+      if (!audioMeter) return true;
+      const { analyser, samples } = audioMeter;
+      analyser.getFloatTimeDomainData(samples);
+      let energy = 0;
+      for (const sample of samples) energy += sample * sample;
+      if (Math.sqrt(energy / samples.length) > 0.018) audioMeter.lastSound = now;
+      return now - audioMeter.lastSound < 280;
+    }
+
+    function paintCover(context, source, width, height) {
+      const sourceWidth = source.videoWidth || source.width;
+      const sourceHeight = source.videoHeight || source.height;
+      const scale = Math.max(width / sourceWidth, height / sourceHeight);
+      const croppedWidth = width / scale;
+      const croppedHeight = height / scale;
+      context.drawImage(source, (sourceWidth - croppedWidth) / 2, (sourceHeight - croppedHeight) / 2,
+        croppedWidth, croppedHeight, 0, 0, width, height);
+    }
+
+    function stopFormatCapture() {
+      cancelAnimationFrame(formatFrame);
+      formatFrame = undefined;
+      formatCapture?.getVideoTracks().forEach(track => track.stop());
+      formatCapture = undefined;
+    }
+
+    function streamForRecording() {
+      const source = blurOption.checked ? blurredCamera : camera;
+      const [width, height] = frameFormats[format.value];
+      const sourceWidth = source.videoWidth || source.width;
+      const sourceHeight = source.videoHeight || source.height;
+      if (!sourceWidth || !sourceHeight) throw new Error('Câmera ainda não está pronta');
+      if (source === camera && Math.abs(sourceWidth / sourceHeight - width / height) < 0.001) return stream;
+
+      const frame = document.createElement('canvas');
+      frame.width = width;
+      frame.height = height;
+      const context = frame.getContext('2d', { alpha: false });
+      let lastPaint = -Infinity;
+      function render(now) {
+        if (now - lastPaint >= 30) {
+          paintCover(context, source, width, height);
+          lastPaint = now;
+        }
+        formatFrame = requestAnimationFrame(render);
+      }
+      render(performance.now());
+      formatCapture = frame.captureStream(30);
+      const [videoTrack] = formatCapture.getVideoTracks();
+      if (!videoTrack) throw new Error('Formato indisponível');
+      return new MediaStream([videoTrack, ...stream.getAudioTracks()]);
+    }
+
+    function selectTake(index) {
+      const take = takes[index];
+      playback.src = download.href = take.url;
+      download.download = take.filename;
+      for (const button of element('take-list').querySelectorAll('button')) {
+        button.setAttribute('aria-pressed', String(button === take.button));
+      }
+    }
+
+    function addTake(blob, filename, elapsed) {
+      const index = takes.length;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `Tomada ${index + 1} · ${elapsed}`;
+      button.addEventListener('click', () => selectTake(index));
+      const item = document.createElement('li');
+      item.append(button);
+      element('take-list').append(item);
+      takes.push({ url: URL.createObjectURL(blob), filename, button });
+      result.hidden = false;
+      selectTake(index);
+    }
+
+    blurOption.addEventListener('change', async () => {
+      if (!blurOption.checked) return disableBlur('Desfoque desligado.');
+      const activeStream = stream;
+      blurOption.disabled = recordButton.disabled = true;
+      status.textContent = 'Carregando o desfoque de fundo…';
+      try {
+        if (!blurredCamera.captureStream || typeof blurredCamera.getContext('2d')?.filter !== 'string') {
+          return disableBlur('O desfoque precisa de um navegador compatível, como Chrome ou Edge.');
+        }
+        segmenterPromise ??= loadSegmenter();
+        const segmenter = await segmenterPromise;
+        if (stream === activeStream && blurOption.checked) startBlur(segmenter);
+      } catch {
+        segmenterPromise = undefined;
+        if (stream === activeStream) disableBlur('O desfoque não carregou. Confira a conexão com a internet e tente novamente.');
+      }
+    });
+
+    function turnOffCamera() {
+      stream?.getTracks().forEach(track => track.stop());
+      stream = undefined;
+      camera.srcObject = null;
+      element('placeholder').hidden = false;
+      cameraButton.textContent = 'Ligar câmera e microfone';
+      recordButton.disabled = true;
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      cancelCountdown();
+      stopMeter();
+      voicePace.checked = false;
+      voicePace.disabled = true;
+      stopBlur();
+      blurOption.checked = false;
+      blurOption.disabled = true;
+    }
+
+    cameraButton.addEventListener('click', async () => {
+      if (stream) {
+        turnOffCamera();
+        status.textContent = 'Câmera e microfone desligados.';
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+        status.textContent = 'Abra o arquivo no Chrome ou Edge e permita o acesso à câmera e ao microfone.';
+        return;
+      }
+      cameraButton.disabled = true;
+      status.textContent = 'Aguardando acesso à câmera e ao microfone…';
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true,
+        });
+        stream.getTracks().forEach(track => track.addEventListener('ended', () => {
+          turnOffCamera();
+          status.textContent = 'A câmera ou o microfone foi desconectado.';
+        }, { once: true }));
+        camera.srcObject = stream;
+        element('placeholder').hidden = true;
+        cameraButton.textContent = 'Desligar câmera e microfone';
+        recordButton.disabled = false;
+        blurOption.disabled = false;
+        voicePace.disabled = !window.AudioContext;
+        status.textContent = 'Câmera e microfone ligados.';
+      } catch (error) {
+        status.textContent = error.name === 'NotAllowedError'
+          ? 'Permita o uso da câmera e do microfone nas configurações do navegador.'
+          : 'Confira se a câmera e o microfone estão conectados e disponíveis.';
+      } finally {
+        cameraButton.disabled = false;
+      }
+    });
+
+    function lockRecordingControls(locked) {
+      cameraButton.disabled = format.disabled = element('delay').disabled = locked;
+      recordButton.disabled = blurOption.disabled = locked || !stream;
+      stopButton.disabled = !locked;
+    }
+
+    function cancelCountdown() {
+      if (!countdown) return;
+      clearInterval(countdown);
+      countdown = undefined;
+      countdownOverlay.hidden = true;
+      stopButton.textContent = 'Encerrar gravação';
+      lockRecordingControls(false);
+    }
+
+    recordButton.addEventListener('click', () => {
+      if (!stream || recorder || countdown) return;
+      const delay = Number(element('delay').value);
+      if (!delay) return startRecording();
+      lockRecordingControls(true);
+      countdownOverlay.textContent = delay;
+      countdownOverlay.hidden = false;
+      stopButton.textContent = 'Cancelar contagem';
+      status.textContent = 'Prepare-se para gravar.';
+      const deadline = performance.now() + delay * 1000;
+      countdown = setInterval(() => {
+        const left = Math.ceil((deadline - performance.now()) / 1000);
+        if (left > 0) { countdownOverlay.textContent = left; return; }
+        cancelCountdown();
+        startRecording();
+      }, 80);
+    });
+
+    function startRecording() {
+      if (!stream || recorder) return;
+      const chunks = [];
+      let failed = false;
+      let recordingStream;
+      blurInterrupted = false;
+      try {
+        recordingStream = streamForRecording();
+      } catch {
+        stopFormatCapture();
+        status.textContent = 'A câmera ainda não está pronta ou o navegador não conseguiu gravar nesse formato.';
+        return;
+      }
+      const candidates = ['video/mp4;codecs=avc1.42001f,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm', ''];
+      for (const mimeType of candidates) {
+        if (mimeType && !MediaRecorder.isTypeSupported(mimeType)) continue;
+        try {
+          recorder = new MediaRecorder(recordingStream, mimeType ? { mimeType } : undefined);
+          recorder.start(1000);
+          break;
+        } catch {
+          recorder = undefined;
+        }
+      }
+      if (!recorder) {
+        stopFormatCapture();
+        status.textContent = 'O navegador não conseguiu começar a gravação. Tente no Chrome ou Edge.';
+        return;
+      }
+      const current = recorder;
+      let pausedAt;
+      let pausedFor = 0;
+      let resumeReading = false;
+      pauseRecordButton.onclick = () => {
+        if (current.state === 'recording') {
+          pausedAt = performance.now();
+          resumeReading = animation !== undefined;
+          pauseReading();
+          current.pause();
+          pauseRecordButton.textContent = 'Retomar gravação';
+          status.textContent = 'Gravação pausada.';
+        } else if (current.state === 'paused') {
+          pausedFor += performance.now() - pausedAt;
+          pausedAt = undefined;
+          current.resume();
+          if (resumeReading) startReading();
+          pauseRecordButton.textContent = 'Pausar gravação';
+          status.textContent = 'Gravando.';
+        }
+      };
+      current.addEventListener('dataavailable', event => {
+        if (event.data.size) chunks.push(event.data);
+      });
+      current.addEventListener('error', () => { failed = true; });
+      current.addEventListener('stop', () => {
+        clearInterval(clock);
+        pauseReading();
+        timer.hidden = true;
+        lockRecordingControls(false);
+        pauseRecordButton.disabled = true;
+        pauseRecordButton.textContent = 'Pausar gravação';
+        pauseRecordButton.onclick = null;
+        stopFormatCapture();
+        recorder = undefined;
+        if (failed || !chunks.length) {
+          status.textContent = 'A gravação falhou. Confira a câmera e tente novamente.';
+          return;
+        }
+        const mimeType = current.mimeType || chunks[0].type || 'video/webm';
+        const extension = mimeType.toLowerCase().startsWith('video/mp4') ? 'mp4' : 'webm';
+        const filename = `tomada-${takes.length + 1}-${new Date().toISOString().slice(0, 10)}.${extension}`;
+        addTake(new Blob(chunks, { type: mimeType }), filename, timer.textContent);
+        status.textContent = blurInterrupted
+          ? 'A gravação parou porque o desfoque falhou. Você pode baixar o trecho gravado.'
+          : `Gravação pronta para baixar em ${extension.toUpperCase()}.`;
+      }, { once: true });
+      lockRecordingControls(true);
+      pauseRecordButton.disabled = false;
+      timer.textContent = '00:00';
+      timer.hidden = false;
+      const started = performance.now();
+      clock = setInterval(() => {
+        const seconds = Math.floor(((pausedAt ?? performance.now()) - started - pausedFor) / 1000);
+        timer.textContent = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+      }, 250);
+      status.textContent = 'Gravando. Você pode pausar ou ajustar a rolagem do roteiro.';
+      if (element('scroll-on-record').checked) {
+        pauseReading();
+        if (!element('continue-position').checked) cue.scrollTop = 0;
+        startReading();
+      }
+    }
+
+    stopButton.addEventListener('click', () => {
+      if (countdown) {
+        cancelCountdown();
+        status.textContent = 'Contagem cancelada.';
+        return;
+      }
+      if (!recorder || recorder.state === 'inactive') return;
+      stopButton.disabled = true;
+      recorder.stop();
+    });
+    window.addEventListener('pagehide', () => {
+      stopFormatCapture();
+      stopBlur();
+      stopMeter();
+      stream?.getTracks().forEach(track => track.stop());
+      for (const take of takes) URL.revokeObjectURL(take.url);
+    });
+  </script>
+</body>
+</html>
