@@ -14,6 +14,8 @@ Você também pode usar o áudio de um arquivo de vídeo ou de áudio, gravar se
 
 O texto do roteiro aparece apenas na prévia. O navegador processa e grava o vídeo no dispositivo. Ao ligar o desfoque, a página baixa a biblioteca e o modelo do MediaPipe. O efeito é aplicado no navegador.
 
+Ao encerrar a gravação, espere o aviso de que a tomada está pronta. O Teleprompter finaliza o arquivo e confere a duração no navegador. No iPhone ou iPad, usa WebM quando o navegador oferece esse formato. Nos outros casos, tenta MP4 primeiro. Se a gravação for interrompida, a página informa e disponibiliza o trecho recebido.
+
 ## Editar e publicar
 
 O `index.html` contém a interface, os estilos e o JavaScript. Para atualizar o site, edite esse arquivo e envie o commit à branch `main`, mantendo-o na raiz. Em **Settings → Pages**, use **Deploy from a branch**, com `main` e `/ (root)`. Após o commit, confirme a publicação em **Actions** e teste o endereço HTTPS do GitHub Pages.

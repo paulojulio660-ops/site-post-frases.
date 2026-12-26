@@ -213,6 +213,8 @@
     let stream;
     let recorder;
     let countdown;
+    let mediaTools;
+    let wakeLock;
     let audioMeter;
     let meterFrame;
     let recordingAudio;
@@ -746,6 +748,71 @@
       selectTake(index);
     }
 
+    function loadMediaTools() {
+      mediaTools ??= import('https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/+esm').catch(error => {
+        mediaTools = undefined;
+        throw error;
+      });
+      return mediaTools;
+    }
+
+    async function finalizeTake(original, extension, hasAudio) {
+      let wait;
+      try {
+        const timeout = new Promise((_, reject) => {
+          wait = setTimeout(() => reject(new Error('Biblioteca indisponível')), 8000);
+        });
+        const { Input, BlobSource, ALL_FORMATS, Output, BufferTarget, Mp4OutputFormat, WebMOutputFormat, Conversion } =
+          await Promise.race([loadMediaTools(), timeout]);
+        const input = new Input({ source: new BlobSource(original), formats: ALL_FORMATS });
+        try {
+          const video = await input.getPrimaryVideoTrack();
+          if (!video) return { blob: original, duration: 0 };
+          const duration = await video.computeDuration() - Math.max(0, await video.getFirstTimestamp());
+          if (!Number.isFinite(duration) || duration <= 0) return { blob: original, duration: 0 };
+          const audio = hasAudio ? await input.getPrimaryAudioTrack() : undefined;
+          const audioDuration = audio ? await audio.computeDuration() : undefined;
+          const target = new BufferTarget();
+          const output = new Output({
+            target, format: extension === 'mp4' ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(),
+          });
+          try {
+            const conversion = await Conversion.init({ input, output, showWarnings: false });
+            if (!conversion.isValid || conversion.discardedTracks.length) return { blob: original, duration, audioDuration };
+            await conversion.execute();
+            if (target.buffer?.byteLength) {
+              return { blob: new Blob([target.buffer], { type: `video/${extension}` }), duration, audioDuration, finalized: true };
+            }
+          } catch {}
+          return { blob: original, duration, audioDuration };
+        } finally {
+          input.dispose();
+        }
+      } catch {
+        return { blob: original };
+      } finally {
+        clearTimeout(wait);
+      }
+    }
+
+    function formatTime(seconds) {
+      const whole = Math.max(0, Math.floor(seconds));
+      return [Math.floor(whole / 60), whole % 60].map(n => String(n).padStart(2, '0')).join(':');
+    }
+
+    function releaseWakeLock() {
+      if (wakeLock) void wakeLock.release().catch(() => {});
+      wakeLock = undefined;
+    }
+
+    async function keepScreenAwake(current) {
+      try {
+        const lock = await navigator.wakeLock?.request('screen');
+        if (recorder === current && current.state !== 'inactive') wakeLock = lock;
+        else await lock?.release();
+      } catch {}
+    }
+
     blurOption.addEventListener('change', async () => {
       if (!blurOption.checked) return disableBlur('Desfoque desligado.');
       const activeStream = stream;
@@ -890,12 +957,15 @@
         status.textContent = error.message;
         return;
       }
-      const candidates = ['video/mp4;codecs=avc1.42001f,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm', ''];
+      const mp4 = ['video/mp4;codecs=avc1.42001f,mp4a.40.2', 'video/mp4'];
+      const webm = ['video/webm;codecs=vp8,opus', 'video/webm'];
+      const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const candidates = appleMobile ? [...webm, ...mp4, ''] : [...mp4, ...webm, ''];
       for (const mimeType of candidates) {
         if (mimeType && !MediaRecorder.isTypeSupported(mimeType)) continue;
         try {
           recorder = new MediaRecorder(recordingStream, mimeType ? { mimeType } : undefined);
-          recorder.start(1000);
+          recorder.start();
           break;
         } catch {
           recorder = undefined;
@@ -909,9 +979,13 @@
         return;
       }
       const current = recorder;
+      void loadMediaTools().catch(() => {});
+      void keepScreenAwake(current);
       const activeAudio = recordingAudio;
+      const started = performance.now();
       const stopOnAudioLoss = () => {
         if (recorder !== current || current.state === 'inactive') return;
+        stoppedEarly = 'A fonte de áudio foi desconectada.';
         current.stop();
         audioStatus.textContent = 'A gravação parou porque a fonte de áudio foi desconectada.';
       };
@@ -923,6 +997,8 @@
       let pausedAt;
       let pausedFor = 0;
       let resumeReading = false;
+      let stoppedEarly;
+      const elapsedSeconds = () => ((pausedAt ?? performance.now()) - started - pausedFor) / 1000;
       pauseRecordButton.onclick = () => {
         if (current.state === 'recording') {
           pausedAt = performance.now();
@@ -946,39 +1022,54 @@
         if (event.data.size) chunks.push(event.data);
       });
       current.addEventListener('error', () => { failed = true; });
-      current.addEventListener('stop', () => {
+      current.addEventListener('stop', async () => {
+        const capturedFor = elapsedSeconds();
         clearInterval(clock);
+        releaseWakeLock();
         pauseReading();
         timer.hidden = true;
-        lockRecordingControls(false);
+        stopButton.disabled = true;
         pauseRecordButton.disabled = true;
         pauseRecordButton.textContent = 'Pausar gravação';
         pauseRecordButton.onclick = null;
         activeAudio.tracks.forEach(track => track.removeEventListener('ended', stopOnAudioLoss));
         stopFormatCapture();
         releaseRecordingAudio();
-        recorder = undefined;
-        if (failed || !chunks.length) {
-          status.textContent = 'A gravação falhou. Confira a câmera e tente novamente.';
-          return;
+        try {
+          if (!chunks.length) {
+            status.textContent = 'O navegador não entregou o arquivo da gravação. Tente novamente com a aba aberta.';
+            return;
+          }
+          status.textContent = 'Finalizando o arquivo e conferindo a duração…';
+          const mimeType = chunks[0].type || current.mimeType || 'video/webm';
+          const extension = mimeType.toLowerCase().startsWith('video/mp4') ? 'mp4' : 'webm';
+          const file = await finalizeTake(new Blob(chunks, { type: mimeType }), extension, activeAudio.tracks.length > 0);
+          const filename = `tomada-${takes.length + 1}-${new Date().toISOString().slice(0, 10)}.${extension}`;
+          const limits = [file.duration, file.audioDuration].filter(Number.isFinite);
+          const measured = limits.length ? Math.min(...limits) : undefined;
+          const truncated = measured !== undefined && capturedFor - measured > Math.max(1.25, capturedFor * 0.04);
+          addTake(file.blob, filename, formatTime(file.duration ?? capturedFor));
+          if (blurInterrupted || stoppedEarly || failed) {
+            status.textContent = `${stoppedEarly || (blurInterrupted ? 'O desfoque falhou.' : 'A gravação foi interrompida pelo navegador.')} Você pode baixar o trecho gravado.`;
+          } else if (truncated) {
+            status.textContent = `O navegador entregou só ${formatTime(measured)} de ${formatTime(capturedFor)}. O trecho disponível pode ser baixado.`;
+          } else if (file.duration === undefined) {
+            status.textContent = 'Arquivo original disponível. Confira se a prévia chega até o final antes de baixar.';
+          } else {
+            status.textContent = `Gravação de ${formatTime(file.duration)} pronta para baixar em ${extension.toUpperCase()}.`;
+          }
+        } finally {
+          recorder = undefined;
+          lockRecordingControls(false);
         }
-        const mimeType = current.mimeType || chunks[0].type || 'video/webm';
-        const extension = mimeType.toLowerCase().startsWith('video/mp4') ? 'mp4' : 'webm';
-        const filename = `tomada-${takes.length + 1}-${new Date().toISOString().slice(0, 10)}.${extension}`;
-        addTake(new Blob(chunks, { type: mimeType }), filename, timer.textContent);
-        status.textContent = blurInterrupted
-          ? 'A gravação parou porque o desfoque falhou. Você pode baixar o trecho gravado.'
-          : `Gravação pronta para baixar em ${extension.toUpperCase()}.`;
       }, { once: true });
       lockRecordingControls(true);
       playAudio();
       pauseRecordButton.disabled = false;
       timer.textContent = '00:00';
       timer.hidden = false;
-      const started = performance.now();
       clock = setInterval(() => {
-        const seconds = Math.floor(((pausedAt ?? performance.now()) - started - pausedFor) / 1000);
-        timer.textContent = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+        timer.textContent = formatTime(elapsedSeconds());
       }, 250);
       status.textContent = 'Gravando. Você pode pausar ou ajustar a rolagem do roteiro.';
       if (element('scroll-on-record').checked) {
@@ -1000,6 +1091,7 @@
       recorder.stop();
     });
     window.addEventListener('pagehide', () => {
+      releaseWakeLock();
       releaseRecordingAudio();
       stopFormatCapture();
       stopBlur();
